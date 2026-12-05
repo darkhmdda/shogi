@@ -1,11 +1,14 @@
 name: Mantener Supabase activo
 
-# El plan gratuito de Supabase pausa los proyectos sin actividad durante una
-# semana. Este workflow hace una consulta pequeña a la base de datos cada tres
-# días para que eso no ocurra aunque nadie use la app.
+# El plan gratuito de Supabase pausa los proyectos con poca actividad durante
+# una semana. Este workflow genera actividad real CADA DÍA:
+#   1. una escritura en la base de datos (keepalive_ping, migración 3),
+#   2. una consulta de lectura (username_available),
+#   3. una petición al servicio de cuentas (Auth).
+# También se puede lanzar a mano desde Actions → "Run workflow".
 on:
   schedule:
-    - cron: '23 7 */3 * *'
+    - cron: '41 9 * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,16 +21,42 @@ jobs:
       SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://jmojorddnjgxqjnpkvcs.supabase.co' }}
       SUPABASE_KEY: ${{ vars.VITE_SUPABASE_KEY || 'sb_publishable_O5sUEAooXq6wNq9Powzbmg_JzWdMHNY' }}
     steps:
-      - name: Consulta a la base de datos
+      - name: Actividad en Supabase
         run: |
-          # username_available ejecuta una consulta real en PostgreSQL (cuenta como actividad)
-          # y no necesita sesión ni modifica nada.
-          for intento in 1 2 3; do
-            respuesta=$(curl -fsS -m 30 -X POST "$SUPABASE_URL/rest/v1/rpc/username_available" \
-              -H "apikey: $SUPABASE_KEY" -H "Content-Type: application/json" \
-              -d '{"name":"comprobacion-automatica"}') && break
-            echo "Intento $intento fallido; reintentando en 30 s…"
-            sleep 30
-          done
-          echo "Respuesta de Supabase: $respuesta"
-          test -n "$respuesta"
+          llamar() {  # llamar <método> <ruta> [cuerpo]
+            curl -sS -m 30 -o respuesta.txt -w '%{http_code}' -X "$1" "$SUPABASE_URL$2" \
+              -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" \
+              -H "Content-Type: application/json" ${3:+-d "$3"} || echo 000
+          }
+          con_reintentos() {
+            for intento in 1 2 3; do
+              codigo=$(llamar "$@")
+              [[ "$codigo" =~ ^2 ]] && return 0
+              [[ "$codigo" == 404 ]] && return 1
+              echo "  intento $intento: HTTP $codigo; reintentando en 30 s…"; sleep 30
+            done
+            return 1
+          }
+          correctos=0
+
+          if con_reintentos POST /rest/v1/rpc/keepalive_ping '{}'; then
+            echo "✔ Escritura en la base de datos: $(cat respuesta.txt)"; correctos=$((correctos + 1))
+          else
+            echo "::warning::La escritura falló (HTTP $codigo). ¿Falta ejecutar supabase/migrations/20261205000003_mantener_activo.sql?"
+          fi
+
+          if con_reintentos POST /rest/v1/rpc/username_available '{"name":"comprobacion-automatica"}'; then
+            echo "✔ Lectura de la base de datos: $(cat respuesta.txt)"; correctos=$((correctos + 1))
+          else
+            echo "::warning::La lectura falló (HTTP $codigo)."
+          fi
+
+          if con_reintentos GET /auth/v1/settings; then
+            echo "✔ Servicio de cuentas (Auth) respondió"; correctos=$((correctos + 1))
+          else
+            echo "::warning::Auth no respondió (HTTP $codigo)."
+          fi
+
+          echo "$correctos de 3 comprobaciones correctas."
+          # Falla (y GitHub avisa por correo) si Supabase no responde en absoluto.
+          test "$correctos" -ge 1

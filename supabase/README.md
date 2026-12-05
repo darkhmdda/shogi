@@ -43,9 +43,18 @@ a través de `merge_progress`, que nunca borra avances. La clave secreta
 
 ## Evitar la pausa por inactividad
 
-El plan gratuito pausa el proyecto tras una semana sin actividad. El workflow
-[`supabase-keepalive.yml`](../.github/workflows/supabase-keepalive.yml) hace
-una consulta pequeña cada tres días (y se puede lanzar a mano desde *Actions*).
+El plan gratuito pausa el proyecto tras una semana con poca actividad. El
+workflow [`supabase-keepalive.yml`](../.github/workflows/supabase-keepalive.yml)
+genera actividad real **cada día**: una escritura en la base de datos
+(`keepalive_ping`, de la migración `20261205000003_mantener_activo.sql`), una
+lectura y una petición al servicio de cuentas. Se puede lanzar a mano desde
+*Actions → Mantener Supabase activo → Run workflow*.
+
+Con una sola lectura cada tres días Supabase seguía avisando de poca
+actividad; por eso ahora es diario y con escritura.
+
+Si el proyecto llega a pausarse, se reactiva desde el panel de Supabase
+(*Restore project*) durante un año.
 
 Aviso: GitHub desactiva los workflows programados de un repositorio que pasa
 60 días sin ningún commit. Te avisa por correo antes; basta con volver a
